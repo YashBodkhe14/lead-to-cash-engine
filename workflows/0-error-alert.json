@@ -1,0 +1,63 @@
+{
+  "id": "L2Cp0ErrorAlert",
+  "name": "P0 Error alert",
+  "nodes": [
+    {
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        0,
+        50
+      ],
+      "id": "ab915244-34b3-42d5-8bf5-85acae0f7ae2"
+    },
+    {
+      "name": "Slack: unhandled error",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "options": {
+          "timeout": 20000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: '*n8n workflow failed:* ' + $json.workflow.name + '\\nStep: ' + (($json.execution && $json.execution.lastNodeExecuted) || '?') + '\\nError: ' + (($json.execution && $json.execution.error && $json.execution.error.message) || '') + '\\n' + (($json.execution && $json.execution.url) || '') }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "position": [
+        300,
+        50
+      ],
+      "id": "32897d46-efdd-47ad-84a5-171dc20b1e57"
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Slack: unhandled error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "tags": []
+}

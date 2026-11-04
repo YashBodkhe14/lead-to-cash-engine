@@ -1,0 +1,724 @@
+{
+  "id": "L2Cp3PayCommiss",
+  "name": "P3 Payment to commission",
+  "nodes": [
+    {
+      "name": "Webhook: stripe",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "b2249c80-b20d-4017-8f72-606f709b2f42",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "stripe",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*",
+          "rawBody": true
+        }
+      },
+      "position": [
+        0,
+        50
+      ],
+      "id": "30012620-5be6-4f1f-83c5-559d254b04ae"
+    },
+    {
+      "name": "Verify and parse Stripe event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n  const item = $input.first();\n  let raw;\n  if (item.binary && item.binary.data) {\n    raw = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n  } else {\n    raw = JSON.stringify(item.json.body);\n  }\n  const secret = $env.STRIPE_WEBHOOK_SECRET || '';\n  if (secret) {\n    const sig = String((item.json.headers || {})['stripe-signature'] || '');\n    const parts = {};\n    sig.split(',').forEach(function (p) { const i = p.indexOf('='); if (i > 0) parts[p.slice(0, i)] = p.slice(i + 1); });\n    const expected = crypto.createHmac('sha256', secret).update(parts.t + '.' + raw).digest('hex');\n    const ok = !!parts.v1 && parts.v1.length === expected.length &&\n      crypto.timingSafeEqual(Buffer.from(parts.v1), Buffer.from(expected));\n    const fresh = Math.abs(Date.now() / 1000 - Number(parts.t)) < 300;\n    if (!ok || !fresh) throw new Error('Invalid or expired Stripe signature');\n  }\n  const evt = JSON.parse(raw);\n  if (evt.type !== 'checkout.session.completed') return [{ json: { skip: true, reason: 'ignored event type ' + evt.type } }];\n  const s = evt.data.object;\n  if (s.payment_status && s.payment_status !== 'paid') return [{ json: { skip: true, reason: 'not paid yet' } }];\n  const amount = (s.amount_total || 0) / 100;\n  const rate = Number($env.COMMISSION_RATE || 0.1);\n  const email = String((s.customer_details && s.customer_details.email) || s.customer_email || '').trim().toLowerCase();\n  return [{\n    json: {\n      skip: false,\n      payment_id: s.payment_intent || s.id,\n      email,\n      name: (s.customer_details && s.customer_details.name) || '',\n      amount,\n      currency: String(s.currency || 'usd').toUpperCase(),\n      rep: (s.metadata && s.metadata.rep) || s.client_reference_id || 'unassigned', // a Stripe Payment Link can carry ?client_reference_id=maya\n      rate,\n      commission: Math.round(amount * rate * 100) / 100,\n      stripe_event_id: evt.id,\n      created_at: new Date().toISOString(),\n    },\n  }];"
+      },
+      "onError": "continueErrorOutput",
+      "position": [
+        300,
+        50
+      ],
+      "id": "d596da80-06b7-49f9-8fab-7e74a0329a42"
+    },
+    {
+      "name": "Respond 401 (bad signature)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'invalid signature' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "position": [
+        600,
+        50
+      ],
+      "id": "117bf85e-f7db-4206-8bb4-8c66a92e067e"
+    },
+    {
+      "name": "Skip this event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "051d5ac7-d114-44be-837d-980cf6d8e9b7",
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "position": [
+        600,
+        220
+      ],
+      "id": "607edb17-408b-47c6-8100-89daaab8ede4"
+    },
+    {
+      "name": "Respond 200 (ignored)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, ignored: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "position": [
+        900,
+        50
+      ],
+      "id": "07edb6f2-fa45-4e57-85ed-1c76101680df"
+    },
+    {
+      "name": "Airtable: upsert commission",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.AIRTABLE_BASE_URL }}/v0/{{ $env.AIRTABLE_BASE_ID }}/Commissions",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AIRTABLE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ performUpsert: { fieldsToMergeOn: [ 'payment_id' ] }, typecast: true, records: [ { fields: { payment_id: $json.payment_id, email: $json.email, amount: $json.amount, currency: $json.currency, rep: $json.rep, rate: $json.rate, commission: $json.commission, status: 'earned', created_at: $json.created_at } } ] }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "position": [
+        900,
+        220
+      ],
+      "id": "9b7df745-4f21-49c5-84dd-2acd79f517f5"
+    },
+    {
+      "name": "Respond 200 (recorded)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "position": [
+        1200,
+        50
+      ],
+      "id": "185d3ec5-736d-4f66-85a5-65688eabff8e"
+    },
+    {
+      "name": "Respond 500 (Stripe will retry)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false }) }}",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "position": [
+        1200,
+        220
+      ],
+      "id": "180979f3-a9b2-44b0-8236-b1259bb989dc"
+    },
+    {
+      "name": "New payment?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cff4a564-4300-4075-8795-b8553748e991",
+              "leftValue": "={{ ($json.createdRecords || []).length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "position": [
+        1500,
+        50
+      ],
+      "id": "f748b364-3d4a-414b-86c1-50e887afb8e6"
+    },
+    {
+      "name": "Duplicate delivery (ignored)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        1800,
+        50
+      ],
+      "id": "163d1a06-ad09-4f88-8e14-2164bcbdb7a2"
+    },
+    {
+      "name": "Airtable: find lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.AIRTABLE_BASE_URL }}/v0/{{ $env.AIRTABLE_BASE_ID }}/Leads",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AIRTABLE_TOKEN }}"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "maxRecords",
+              "value": "1"
+            },
+            {
+              "name": "filterByFormula",
+              "value": "={{ \"{email}='\" + $('Verify and parse Stripe event').first().json.email.replace(/'/g, \"\\\\'\") + \"'\" }}"
+            }
+          ]
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "position": [
+        1800,
+        220
+      ],
+      "id": "04ed315e-2d72-4d9e-8a7f-ee3a227c9ed3"
+    },
+    {
+      "name": "HubSpot: mark customer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.HUBSPOT_BASE }}/crm/v3/objects/contacts/batch/upsert",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.HUBSPOT_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ inputs: [ { idProperty: 'email', id: $('Verify and parse Stripe event').first().json.email, properties: { lifecyclestage: 'customer' } } ] }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "position": [
+        2100,
+        50
+      ],
+      "id": "609f0cd9-989d-4e7c-8af2-620d1200bda7"
+    },
+    {
+      "name": "Airtable: mark lead won",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.AIRTABLE_BASE_URL }}/v0/{{ $env.AIRTABLE_BASE_ID }}/Leads",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AIRTABLE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ performUpsert: { fieldsToMergeOn: [ 'email' ] }, typecast: true, records: [ { fields: { email: $('Verify and parse Stripe event').first().json.email, status: 'won' } } ] }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "position": [
+        3000,
+        50
+      ],
+      "id": "fa9f26a8-6d74-41ec-887a-e6032a4f59c1"
+    },
+    {
+      "name": "Prepare Purchase event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const pay = $('Verify and parse Stripe event').first().json;\n  const res = $('Airtable: find lead').first().json;\n  const lead = (res.records && res.records[0] && res.records[0].fields) || {};\n  return [{\n    json: {\n      event_name: 'Purchase',\n      event_id: 'purchase_' + pay.payment_id, // stable per payment, so a resend never double counts\n      email: pay.email,\n      fbp: lead.fbp || '', fbc: lead.fbc || '', ip: lead.ip || '', ua: lead.ua || '',\n      source_url: lead.source_url || '',\n      value: pay.amount,\n      currency: pay.currency,\n    },\n  }];"
+      },
+      "position": [
+        3900,
+        50
+      ],
+      "id": "a8e1ec4e-40df-44de-868e-b37661fc2bb3"
+    },
+    {
+      "name": "P5: send Meta Purchase event",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "L2Cp5SendMetaEvt",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        4200,
+        50
+      ],
+      "id": "34ba915e-f17b-410b-820f-a482966a9b5a"
+    },
+    {
+      "name": "Slack: payment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "options": {
+          "timeout": 20000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: 'PAYMENT: $' + $('Verify and parse Stripe event').first().json.amount + ' ' + $('Verify and parse Stripe event').first().json.currency + ' from ' + $('Verify and parse Stripe event').first().json.email + '\\nRep: ' + $('Verify and parse Stripe event').first().json.rep + ' | commission $' + $('Verify and parse Stripe event').first().json.commission }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "position": [
+        4500,
+        50
+      ],
+      "id": "23bf17f3-e7d1-4950-87ca-5893f01f48b0"
+    },
+    {
+      "name": "Fail: commission",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const err = $input.first().json.error || {};\nreturn [{ json: { workflow: \"P3 Payment to commission\", step: \"Airtable: upsert commission\", error: String(err.message || err.description || JSON.stringify(err)).slice(0, 500), replay_path: \"manual\", payload: $('Verify and parse Stripe event').first().json } }];"
+      },
+      "position": [
+        1500,
+        220
+      ],
+      "id": "9fe2799c-b118-4216-853f-553534689263"
+    },
+    {
+      "name": "Log failure: commission",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "L2Cp6LogFailure",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        1800,
+        390
+      ],
+      "id": "2c569fa3-ff73-4f16-8bb1-85e9da0357e0"
+    },
+    {
+      "name": "Fail: HubSpot customer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const err = $input.first().json.error || {};\nreturn [{ json: { workflow: \"P3 Payment to commission\", step: \"HubSpot: mark customer\", error: String(err.message || err.description || JSON.stringify(err)).slice(0, 500), replay_path: \"manual\", payload: $('Verify and parse Stripe event').first().json } }];"
+      },
+      "position": [
+        2400,
+        50
+      ],
+      "id": "e1ef04ed-0c10-49fe-8b2e-4c1cad61fb7e"
+    },
+    {
+      "name": "Log failure: HubSpot customer",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "L2Cp6LogFailure",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        2700,
+        50
+      ],
+      "id": "9c88c10c-9396-44c3-8dfb-d89c7354174c"
+    },
+    {
+      "name": "Fail: lead won",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const err = $input.first().json.error || {};\nreturn [{ json: { workflow: \"P3 Payment to commission\", step: \"Airtable: mark lead won\", error: String(err.message || err.description || JSON.stringify(err)).slice(0, 500), replay_path: \"manual\", payload: $('Verify and parse Stripe event').first().json } }];"
+      },
+      "position": [
+        3300,
+        50
+      ],
+      "id": "fc27ccd4-416c-48bf-808d-1b8f2de9c861"
+    },
+    {
+      "name": "Log failure: lead won",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "L2Cp6LogFailure",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        3600,
+        50
+      ],
+      "id": "27383a36-3495-4daf-8f53-564eb86ce7b7"
+    }
+  ],
+  "connections": {
+    "Webhook: stripe": {
+      "main": [
+        [
+          {
+            "node": "Verify and parse Stripe event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify and parse Stripe event": {
+      "main": [
+        [
+          {
+            "node": "Skip this event?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401 (bad signature)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip this event?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 (ignored)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Airtable: upsert commission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: upsert commission": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 (recorded)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 500 (Stripe will retry)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 500 (Stripe will retry)": {
+      "main": [
+        [
+          {
+            "node": "Fail: commission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fail: commission": {
+      "main": [
+        [
+          {
+            "node": "Log failure: commission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 200 (recorded)": {
+      "main": [
+        [
+          {
+            "node": "New payment?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New payment?": {
+      "main": [
+        [
+          {
+            "node": "Airtable: find lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Duplicate delivery (ignored)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: find lead": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: mark customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: mark customer": {
+      "main": [
+        [
+          {
+            "node": "Airtable: mark lead won",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fail: HubSpot customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fail: HubSpot customer": {
+      "main": [
+        [
+          {
+            "node": "Log failure: HubSpot customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log failure: HubSpot customer": {
+      "main": [
+        [
+          {
+            "node": "Airtable: mark lead won",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: mark lead won": {
+      "main": [
+        [
+          {
+            "node": "Prepare Purchase event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fail: lead won",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fail: lead won": {
+      "main": [
+        [
+          {
+            "node": "Log failure: lead won",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log failure: lead won": {
+      "main": [
+        [
+          {
+            "node": "Prepare Purchase event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Purchase event": {
+      "main": [
+        [
+          {
+            "node": "P5: send Meta Purchase event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "P5: send Meta Purchase event": {
+      "main": [
+        [
+          {
+            "node": "Slack: payment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "errorWorkflow": "L2Cp0ErrorAlert"
+  },
+  "pinData": {},
+  "tags": []
+}

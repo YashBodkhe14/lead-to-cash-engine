@@ -1,0 +1,40 @@
+Lead-to-Cash Engine: Proprietary Software License
+
+Copyright (c) 2026 Yash Bodkhe. All rights reserved.
+
+This software, including its source code, workflows, scripts, tests, documentation,
+designs and related materials (together, the "Software"), is the confidential and
+proprietary property of Yash Bodkhe (the "Owner").
+
+1. NO LICENSE BY DEFAULT. No right or license to the Software is granted except as
+   stated in a written agreement signed by the Owner.
+
+2. EVALUATION ACCESS. If the Owner has personally given you access to the Software so
+   that you can assess it (for example, as part of a hiring or business evaluation),
+   you may view it for that purpose only, and only for as long as the Owner allows.
+
+3. RESTRICTIONS. Without the Owner's prior written permission you may not:
+   (a) copy, modify, merge, publish, distribute, sublicense, sell, rent, lease or host
+       the Software or any part of it;
+   (b) use the Software, or anything derived from it, to provide services or products
+       to others;
+   (c) reverse engineer or recreate the Software, or use it to build a competing
+       product or service;
+   (d) remove or alter any copyright, license or ownership notice; or
+   (e) use the Software as training data for any machine-learning model.
+
+4. THIRD-PARTY COMPONENTS. The Software works with third-party products (including n8n,
+   HubSpot, Airtable, Stripe, Meta and Anthropic services). They remain subject to their
+   own licenses and terms. Nothing in this license changes those terms.
+
+5. NO WARRANTY. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE
+   AND NON-INFRINGEMENT.
+
+6. LIMITATION OF LIABILITY. TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE OWNER IS NOT
+   LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE USE OF THE SOFTWARE.
+
+7. TERMINATION. Any breach of this license ends all rights granted to you, and you must
+   stop using the Software and delete all copies.
+
+Contact the Owner for commercial licensing.

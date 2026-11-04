@@ -1,0 +1,314 @@
+{
+  "id": "L2Cp4DailyDigest",
+  "name": "P4 Daily digest",
+  "nodes": [
+    {
+      "name": "Schedule: every morning",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "position": [
+        0,
+        50
+      ],
+      "id": "97aa5193-055f-4159-8118-a5ced8155770"
+    },
+    {
+      "name": "Webhook: digest",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "71493da4-bb8c-46f3-8c2d-063dc4e9cdf5",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "digest",
+        "responseMode": "onReceived",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "position": [
+        0,
+        220
+      ],
+      "id": "116b6f90-3185-4f4f-8b42-37f0c776b459"
+    },
+    {
+      "name": "Check admin key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\n  const key = (item.headers || {})['x-admin-key'] || '';\n  if ($env.ADMIN_KEY && key !== $env.ADMIN_KEY) throw new Error('Missing or wrong x-admin-key header');\n  return [{ json: { ok: true } }];"
+      },
+      "position": [
+        300,
+        50
+      ],
+      "id": "f66e3655-9924-4487-81d8-0cfe78bb84d3"
+    },
+    {
+      "name": "Airtable: recent leads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.AIRTABLE_BASE_URL }}/v0/{{ $env.AIRTABLE_BASE_ID }}/Leads",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AIRTABLE_TOKEN }}"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "pageSize",
+              "value": "100"
+            },
+            {
+              "name": "sort[0][field]",
+              "value": "received_at"
+            },
+            {
+              "name": "sort[0][direction]",
+              "value": "desc"
+            }
+          ]
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "position": [
+        600,
+        50
+      ],
+      "id": "b7c161b7-948d-40bd-8031-3d7c42a50517"
+    },
+    {
+      "name": "Airtable: recent commissions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.AIRTABLE_BASE_URL }}/v0/{{ $env.AIRTABLE_BASE_ID }}/Commissions",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AIRTABLE_TOKEN }}"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "pageSize",
+              "value": "100"
+            },
+            {
+              "name": "sort[0][field]",
+              "value": "created_at"
+            },
+            {
+              "name": "sort[0][direction]",
+              "value": "desc"
+            }
+          ]
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "position": [
+        900,
+        50
+      ],
+      "id": "c38d5df5-0d18-470a-8a99-ba5afb3b59ee"
+    },
+    {
+      "name": "Airtable: open failures",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.AIRTABLE_BASE_URL }}/v0/{{ $env.AIRTABLE_BASE_ID }}/Failed%20events",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AIRTABLE_TOKEN }}"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "{status}='open'"
+            }
+          ]
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "position": [
+        1200,
+        50
+      ],
+      "id": "64b8c952-1b9f-4ebc-876b-146a0efb7eff"
+    },
+    {
+      "name": "Build digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const since = Date.now() - 24 * 3600 * 1000;\n  const recs = function (name) { const j = $(name).first().json; return (j && j.records) || []; };\n  const leads = recs('Airtable: recent leads').map(function (r) { return r.fields; })\n    .filter(function (f) { return f.received_at && Date.parse(f.received_at) >= since; });\n  const pays = recs('Airtable: recent commissions').map(function (r) { return r.fields; })\n    .filter(function (f) { return f.created_at && Date.parse(f.created_at) >= since; });\n  const open = recs('Airtable: open failures').length;\n  const high = leads.filter(function (f) { return f.intent === 'high'; }).length;\n  const revenue = pays.reduce(function (a, f) { return a + Number(f.amount || 0); }, 0);\n  const commission = pays.reduce(function (a, f) { return a + Number(f.commission || 0); }, 0);\n  const text = '*Daily digest*\\n' +\n    '- New leads (24h): ' + leads.length + ' (' + high + ' high intent)\\n' +\n    '- Payments (24h): ' + pays.length + ', revenue $' + revenue.toFixed(2) + ', commission $' + commission.toFixed(2) + '\\n' +\n    '- Open failed events: ' + open + (open ? ' (run the replay workflow once the cause is fixed)' : '');\n  return [{ json: { text, leads: leads.length, high, payments: pays.length, revenue, commission, open } }];"
+      },
+      "position": [
+        1500,
+        50
+      ],
+      "id": "4f4b4121-badd-4521-8d2c-e959391cb050"
+    },
+    {
+      "name": "Slack: digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "options": {
+          "timeout": 20000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.text }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "position": [
+        1800,
+        50
+      ],
+      "id": "deaf7c83-fb12-451d-8ba3-07d93c03d2ff"
+    }
+  ],
+  "connections": {
+    "Schedule: every morning": {
+      "main": [
+        [
+          {
+            "node": "Airtable: recent leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook: digest": {
+      "main": [
+        [
+          {
+            "node": "Check admin key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check admin key": {
+      "main": [
+        [
+          {
+            "node": "Airtable: recent leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: recent leads": {
+      "main": [
+        [
+          {
+            "node": "Airtable: recent commissions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: recent commissions": {
+      "main": [
+        [
+          {
+            "node": "Airtable: open failures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: open failures": {
+      "main": [
+        [
+          {
+            "node": "Build digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build digest": {
+      "main": [
+        [
+          {
+            "node": "Slack: digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "errorWorkflow": "L2Cp0ErrorAlert"
+  },
+  "pinData": {},
+  "tags": []
+}

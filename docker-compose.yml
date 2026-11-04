@@ -1,0 +1,40 @@
+# Run the whole engine:
+#   Demo mode (no accounts needed):  docker compose --profile demo up
+#   Live mode (your real services):   docker compose up
+# Then open n8n at http://localhost:5678 (create the owner account once).
+# Demo extras: landing page http://localhost:4010  control room http://localhost:4010/demo.html
+
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest   # pin an exact version before going to production
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    env_file: .env
+    environment:
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"   # the workflows read their config from env vars
+      NODE_FUNCTION_ALLOW_BUILTIN: "crypto"   # Stripe signature check uses Node's crypto
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      GENERIC_TIMEZONE: ${TZ:-UTC}
+      TZ: ${TZ:-UTC}
+      WEBHOOK_URL: ${PUBLIC_URL:-http://localhost:5678/}   # your public https URL in production
+      N8N_SECURE_COOKIE: "false"                          # set to true behind https in production
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/workflows:ro
+      - ./scripts/bootstrap.sh:/bootstrap.sh:ro
+    entrypoint: ["/bin/sh", "/bootstrap.sh"]
+
+  mock:
+    profiles: ["demo"]
+    image: node:22-alpine
+    working_dir: /app
+    volumes:
+      - ./mock:/app/mock:ro
+      - ./landing:/app/landing:ro
+    command: ["node", "mock/server.js"]
+    ports:
+      - "4010:4010"
+
+volumes:
+  n8n_data:

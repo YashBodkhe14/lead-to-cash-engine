@@ -1,0 +1,134 @@
+{
+  "id": "L2Cp6LogFailure",
+  "name": "P6 Log failure",
+  "nodes": [
+    {
+      "name": "When called by another workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "position": [
+        0,
+        50
+      ],
+      "id": "43cbf264-f8b0-4b62-823b-0f79782363ab"
+    },
+    {
+      "name": "Shape failure row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const j = $input.first().json;\n  return [{\n    json: {\n      workflow: String(j.workflow || 'unknown'),\n      step: String(j.step || 'unknown'),\n      error: String(j.error || '').slice(0, 900),\n      payload: JSON.stringify(j.payload === undefined ? {} : j.payload).slice(0, 90000),\n      replay_path: String(j.replay_path || 'manual'),\n      status: 'open',\n      failed_at: new Date().toISOString(),\n    },\n  }];"
+      },
+      "position": [
+        300,
+        50
+      ],
+      "id": "860ca450-6d7a-4cb6-8f56-d1b8f5222083"
+    },
+    {
+      "name": "Airtable: save failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AIRTABLE_BASE_URL }}/v0/{{ $env.AIRTABLE_BASE_ID }}/Failed%20events",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AIRTABLE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ typecast: true, records: [ { fields: $json } ] }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "position": [
+        600,
+        50
+      ],
+      "id": "2bd02d59-c332-4fb3-86f4-c3ea25cc999d"
+    },
+    {
+      "name": "Slack: failure alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "options": {
+          "timeout": 20000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: 'FAILED: ' + $('Shape failure row').first().json.workflow + ' / ' + $('Shape failure row').first().json.step + '\\n' + $('Shape failure row').first().json.error + '\\nReplay: ' + $('Shape failure row').first().json.replay_path }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "position": [
+        900,
+        50
+      ],
+      "id": "819c3fc4-1c8b-4c31-80c0-328f6c11aa5a"
+    }
+  ],
+  "connections": {
+    "When called by another workflow": {
+      "main": [
+        [
+          {
+            "node": "Shape failure row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape failure row": {
+      "main": [
+        [
+          {
+            "node": "Airtable: save failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: save failure": {
+      "main": [
+        [
+          {
+            "node": "Slack: failure alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "errorWorkflow": "L2Cp0ErrorAlert"
+  },
+  "pinData": {},
+  "tags": []
+}

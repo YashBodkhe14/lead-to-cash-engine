@@ -1,0 +1,244 @@
+{
+  "id": "L2Cp7ReplayFailed",
+  "name": "P7 Replay failed events",
+  "nodes": [
+    {
+      "name": "Webhook: replay",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "31a03ea7-9be3-4bc2-85e6-03043a6d24b3",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "replay",
+        "responseMode": "onReceived",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "position": [
+        0,
+        50
+      ],
+      "id": "303a38e2-2c7d-4057-8855-8689b0380e3e"
+    },
+    {
+      "name": "Check admin key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\n  const key = (item.headers || {})['x-admin-key'] || '';\n  if ($env.ADMIN_KEY && key !== $env.ADMIN_KEY) throw new Error('Missing or wrong x-admin-key header');\n  return [{ json: { ok: true } }];"
+      },
+      "position": [
+        300,
+        50
+      ],
+      "id": "ad27d71c-d3c8-41eb-8deb-92bdfeff90cb"
+    },
+    {
+      "name": "Airtable: open failures",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.AIRTABLE_BASE_URL }}/v0/{{ $env.AIRTABLE_BASE_ID }}/Failed%20events",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AIRTABLE_TOKEN }}"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "{status}='open'"
+            }
+          ]
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "position": [
+        600,
+        50
+      ],
+      "id": "e24b1497-aa18-49f0-8990-a26c48a0d411"
+    },
+    {
+      "name": "Pick replayable rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const rows = ($input.first().json.records) || [];\n  const out = [];\n  rows.forEach(function (r) {\n    const f = r.fields || {};\n    if (['lead', 'meta-event'].indexOf(f.replay_path) === -1) return;\n    let payload = {};\n    try { payload = JSON.parse(f.payload || '{}'); } catch (e) { return; }\n    out.push({ json: { record_id: r.id, replay_path: f.replay_path, payload } });\n  });\n  return out;"
+      },
+      "position": [
+        900,
+        50
+      ],
+      "id": "0ec2be24-dbb1-4745-876a-76d7ee3f03d0"
+    },
+    {
+      "name": "Replay: POST payload",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_BASE }}/webhook/{{ $json.replay_path }}",
+        "options": {
+          "timeout": 20000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "position": [
+        1200,
+        50
+      ],
+      "id": "f54e5f8d-3c23-4211-8d95-ed8d27f08e09"
+    },
+    {
+      "name": "Slack: replay failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "options": {
+          "timeout": 20000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: 'REPLAY FAILED for ' + $('Pick replayable rows').item.json.replay_path + ' (row ' + $('Pick replayable rows').item.json.record_id + '): ' + (($json.error && $json.error.message) || 'unknown error') + '. The row stays open.' }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "position": [
+        1500,
+        50
+      ],
+      "id": "07f554a7-3f34-4157-8144-15f7ec9011f5"
+    },
+    {
+      "name": "Airtable: mark replayed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.AIRTABLE_BASE_URL }}/v0/{{ $env.AIRTABLE_BASE_ID }}/Failed%20events",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AIRTABLE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ records: [ { id: $('Pick replayable rows').item.json.record_id, fields: { status: 'replayed', replayed_at: new Date().toISOString() } } ] }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "position": [
+        1500,
+        220
+      ],
+      "id": "6cd3850f-2123-49ca-8c41-75d08a1747fb"
+    }
+  ],
+  "connections": {
+    "Webhook: replay": {
+      "main": [
+        [
+          {
+            "node": "Check admin key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check admin key": {
+      "main": [
+        [
+          {
+            "node": "Airtable: open failures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: open failures": {
+      "main": [
+        [
+          {
+            "node": "Pick replayable rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick replayable rows": {
+      "main": [
+        [
+          {
+            "node": "Replay: POST payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Replay: POST payload": {
+      "main": [
+        [
+          {
+            "node": "Airtable: mark replayed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Slack: replay failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "errorWorkflow": "L2Cp0ErrorAlert"
+  },
+  "pinData": {},
+  "tags": []
+}

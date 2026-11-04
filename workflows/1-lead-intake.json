@@ -1,0 +1,572 @@
+{
+  "id": "L2Cp1LeadIntake",
+  "name": "P1 Lead intake",
+  "nodes": [
+    {
+      "name": "Webhook: lead",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "816287e4-091d-45a4-8128-e9f9fb5b74db",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "position": [
+        0,
+        50
+      ],
+      "id": "6af725a2-136c-41ac-8fcf-572931c6bb80"
+    },
+    {
+      "name": "Normalise lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\n  const raw = item.body !== undefined ? item.body : item;\n  const headers = item.headers || {};\n  const email = String(raw.email || '').trim().toLowerCase();\n  const valid = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\n  const received_at = new Date().toISOString();\n  const ip = String(headers['x-forwarded-for'] || raw.ip || '').split(',')[0].trim();\n  return [{\n    json: {\n      valid,\n      email,\n      name: String(raw.name || '').trim(),\n      budget_usd: Number(raw.budget_usd) || 0,\n      why: String(raw.why || '').trim(),\n      utm_source: raw.utm_source || 'direct',\n      utm_campaign: raw.utm_campaign || '',\n      fbp: raw.fbp || '',\n      fbc: raw.fbc || '',\n      // the same id the browser pixel used, so Meta can de-duplicate the two events\n      event_id: raw.event_id || ('lead_' + email + '_' + received_at.slice(0, 10)),\n      source_url: raw.source_url || '',\n      ua: raw.ua || headers['user-agent'] || '',\n      ip,\n      received_at,\n      raw, // the exact original payload, kept so a failed run can be replayed\n    },\n  }];"
+      },
+      "position": [
+        300,
+        50
+      ],
+      "id": "53213658-6b76-48d3-8355-3d2ad22a7918"
+    },
+    {
+      "name": "Valid email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "89204f0c-1509-450d-8f16-4ed8681925a3",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "position": [
+        600,
+        50
+      ],
+      "id": "abb7c9f3-1763-45f9-838b-ac0193f758e3"
+    },
+    {
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, event_id: $json.event_id }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "position": [
+        900,
+        50
+      ],
+      "id": "f01bae62-a492-4328-8bc0-3b0670c1cebc"
+    },
+    {
+      "name": "Respond 422",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'A valid email is required' }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      },
+      "position": [
+        900,
+        220
+      ],
+      "id": "d22ca79f-e50c-4778-8644-dddd60891acd"
+    },
+    {
+      "name": "HubSpot: upsert contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.HUBSPOT_BASE }}/crm/v3/objects/contacts/batch/upsert",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.HUBSPOT_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ inputs: [ { idProperty: 'email', id: $json.email, properties: Object.assign({ firstname: $json.name }, $env.HUBSPOT_CUSTOM_PROPS === 'true' ? { utm_source: $json.utm_source, utm_campaign: $json.utm_campaign } : {}) } ] }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "position": [
+        1200,
+        50
+      ],
+      "id": "75557bda-b4bf-40f6-8ce8-62412ef9671a"
+    },
+    {
+      "name": "Claude: score intent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ANTHROPIC_BASE }}/v1/messages",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $env.ANTHROPIC_API_KEY }}"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.CLAUDE_MODEL || 'claude-haiku-5-5', max_tokens: 300, messages: [ { role: 'user', content: 'You score sales leads for an Amazon-seller coaching program. Reply with JSON only, like {\"intent\":\"high|medium|low\",\"reason\":\"one short sentence\"}. High means a real budget and a clear reason to act now.\\nbudget_usd: ' + $('Normalise lead').first().json.budget_usd + '\\nwhy: ' + $('Normalise lead').first().json.why } ] }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "position": [
+        1500,
+        50
+      ],
+      "id": "dd94709e-b43f-441d-8554-b90b492e3c0f"
+    },
+    {
+      "name": "Score lead (safe parse)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const L = $('Normalise lead').first().json;\n  const hs = $('HubSpot: upsert contact').first().json;\n  const r = $input.first().json;\n  let intent = 'medium';\n  let reason = 'Scoring unavailable, defaulted to medium.';\n  let scored = false;\n  try {\n    const text = (r && r.content && r.content[0] && r.content[0].text) || '';\n    const m = text.match(/\\{[\\s\\S]*\\}/);\n    const parsed = JSON.parse(m ? m[0] : text);\n    if (['high', 'medium', 'low'].indexOf(parsed.intent) !== -1) {\n      intent = parsed.intent;\n      reason = String(parsed.reason || '').slice(0, 200);\n      scored = true;\n    }\n  } catch (e) { /* keep the fallback */ }\n  const hubspot_id = hs && hs.results && hs.results[0] ? hs.results[0].id : '';\n  return [{ json: Object.assign({}, L, { intent, score_reason: reason, scored, hubspot_id }) }];"
+      },
+      "position": [
+        1800,
+        50
+      ],
+      "id": "e2d0d82f-555a-4b15-83cc-8430bbc656da"
+    },
+    {
+      "name": "Airtable: upsert lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.AIRTABLE_BASE_URL }}/v0/{{ $env.AIRTABLE_BASE_ID }}/Leads",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AIRTABLE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ performUpsert: { fieldsToMergeOn: [ 'email' ] }, typecast: true, records: [ { fields: { email: $json.email, name: $json.name, budget_usd: $json.budget_usd, why: $json.why, intent: $json.intent, score_reason: $json.score_reason, utm_source: $json.utm_source, utm_campaign: $json.utm_campaign, fbp: $json.fbp, fbc: $json.fbc, ua: $json.ua, ip: $json.ip, event_id: $json.event_id, source_url: $json.source_url, hubspot_id: $json.hubspot_id, received_at: $json.received_at } } ] }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "position": [
+        2100,
+        50
+      ],
+      "id": "ba17a315-25ef-4b20-8c0d-45b30d7cee9f"
+    },
+    {
+      "name": "Prepare Lead event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const L = $('Score lead (safe parse)').first().json;\n  return [{\n    json: {\n      event_name: 'Lead', event_id: L.event_id, email: L.email, fbp: L.fbp, fbc: L.fbc,\n      ip: L.ip, ua: L.ua, source_url: L.source_url,\n    },\n  }];"
+      },
+      "position": [
+        2400,
+        50
+      ],
+      "id": "1b405f9a-b253-42d5-8102-88b7bbb763e9"
+    },
+    {
+      "name": "P5: send Meta Lead event",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "L2Cp5SendMetaEvt",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        2700,
+        50
+      ],
+      "id": "c0536eb3-2368-44df-82ce-726d1fb1b65f"
+    },
+    {
+      "name": "High intent?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a9a9dfad-a2f2-4740-8f5c-97e0f0c5f5b1",
+              "leftValue": "={{ $('Score lead (safe parse)').first().json.intent === 'high' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "position": [
+        3000,
+        50
+      ],
+      "id": "e45581cf-706d-4959-8a3c-c8549f50ef0a"
+    },
+    {
+      "name": "Slack: high-intent alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "options": {
+          "timeout": 20000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: 'HIGH-INTENT LEAD: ' + $('Score lead (safe parse)').first().json.name + \" (\" + $('Score lead (safe parse)').first().json.email + ')\\nBudget: $' + $('Score lead (safe parse)').first().json.budget_usd + ' | Source: ' + $('Score lead (safe parse)').first().json.utm_source + '/' + $('Score lead (safe parse)').first().json.utm_campaign + '\\nWhy: ' + $('Score lead (safe parse)').first().json.why + '\\nAI score: ' + $('Score lead (safe parse)').first().json.score_reason }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "position": [
+        3300,
+        50
+      ],
+      "id": "3a7ca323-4bb5-4c65-8bc2-1cb71a914273"
+    },
+    {
+      "name": "Nurture (no alert)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        3300,
+        220
+      ],
+      "id": "4bda5476-e823-4168-8ee8-7955c9e35433"
+    },
+    {
+      "name": "Fail: HubSpot",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const err = $input.first().json.error || {};\nreturn [{ json: { workflow: \"P1 Lead intake\", step: \"HubSpot: upsert contact\", error: String(err.message || err.description || JSON.stringify(err)).slice(0, 500), replay_path: \"lead\", payload: $('Normalise lead').first().json.raw } }];"
+      },
+      "position": [
+        1500,
+        220
+      ],
+      "id": "e2485958-d15c-4b03-818a-d81f49f2679b"
+    },
+    {
+      "name": "Log failure: HubSpot",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "L2Cp6LogFailure",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        1800,
+        220
+      ],
+      "id": "3fbe3469-6734-459b-8190-d6011d58f211"
+    },
+    {
+      "name": "Fail: Airtable lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const err = $input.first().json.error || {};\nreturn [{ json: { workflow: \"P1 Lead intake\", step: \"Airtable: upsert lead\", error: String(err.message || err.description || JSON.stringify(err)).slice(0, 500), replay_path: \"lead\", payload: $('Normalise lead').first().json.raw } }];"
+      },
+      "position": [
+        2400,
+        220
+      ],
+      "id": "d4ab73cb-f5d8-4db9-8f4f-fcb3ec31e801"
+    },
+    {
+      "name": "Log failure: Airtable lead",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "L2Cp6LogFailure",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        2700,
+        220
+      ],
+      "id": "1820cbc8-2a43-4781-882c-b28de29e8369"
+    }
+  ],
+  "connections": {
+    "Webhook: lead": {
+      "main": [
+        [
+          {
+            "node": "Normalise lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise lead": {
+      "main": [
+        [
+          {
+            "node": "Valid email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid email?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 422",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 200": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: upsert contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: upsert contact": {
+      "main": [
+        [
+          {
+            "node": "Claude: score intent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fail: HubSpot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fail: HubSpot": {
+      "main": [
+        [
+          {
+            "node": "Log failure: HubSpot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude: score intent": {
+      "main": [
+        [
+          {
+            "node": "Score lead (safe parse)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score lead (safe parse)": {
+      "main": [
+        [
+          {
+            "node": "Airtable: upsert lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: upsert lead": {
+      "main": [
+        [
+          {
+            "node": "Prepare Lead event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fail: Airtable lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fail: Airtable lead": {
+      "main": [
+        [
+          {
+            "node": "Log failure: Airtable lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Lead event": {
+      "main": [
+        [
+          {
+            "node": "P5: send Meta Lead event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "P5: send Meta Lead event": {
+      "main": [
+        [
+          {
+            "node": "High intent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "High intent?": {
+      "main": [
+        [
+          {
+            "node": "Slack: high-intent alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Nurture (no alert)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "errorWorkflow": "L2Cp0ErrorAlert"
+  },
+  "pinData": {},
+  "tags": []
+}

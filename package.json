@@ -1,0 +1,17 @@
+{
+  "name": "lead-to-cash-engine",
+  "version": "1.0.0",
+  "description": "A revenue-operations automation engine on n8n: lead capture, AI scoring, CRM, server-side Meta tracking, Stripe-to-commission, no-show recovery, failure alerts and replay.",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "node scripts/build-workflows.js",
+    "demo": "node mock/server.js",
+    "demo:docker": "docker compose --profile demo up",
+    "test": "node --test tests/unit.test.js",
+    "test:e2e": "node tests/e2e.js",
+    "airtable:setup": "node scripts/airtable-setup.js",
+    "check": "node scripts/build-workflows.js && git diff --exit-code -- workflows"
+  }
+}

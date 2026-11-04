@@ -1,0 +1,291 @@
+{
+  "id": "L2Cp5SendMetaEvt",
+  "name": "P5 Send Meta event",
+  "nodes": [
+    {
+      "name": "When called by another workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "position": [
+        0,
+        50
+      ],
+      "id": "f6e8445d-1852-46ea-8c0f-d5d4647edabf"
+    },
+    {
+      "name": "Webhook: meta-event (replay)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "a294741f-65b0-48e7-819e-5b7552004171",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "meta-event",
+        "responseMode": "onReceived",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "position": [
+        0,
+        220
+      ],
+      "id": "d72d6f4a-9636-4140-8b6c-ff1447675a2b"
+    },
+    {
+      "name": "Normalise Meta event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\n  const j = item.body !== undefined ? item.body : item;\n  const email = String(j.email || '').trim().toLowerCase();\n  const ev = {\n    event_name: String(j.event_name || ''),\n    event_id: String(j.event_id || ''),\n    email,\n    fbp: j.fbp || '', fbc: j.fbc || '', ip: j.ip || '', ua: j.ua || '',\n    source_url: j.source_url || '',\n    value: j.value !== undefined && j.value !== null && j.value !== '' ? Number(j.value) : null,\n    currency: j.currency || 'USD',\n  };\n  const valid = !!(ev.event_name && ev.event_id && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email));\n  const configured = !!($env.META_DATASET_ID && $env.META_ACCESS_TOKEN);\n  return [{ json: Object.assign({}, ev, { valid, configured, input: j }) }];"
+      },
+      "position": [
+        300,
+        50
+      ],
+      "id": "23357b55-3647-49c9-8ed5-51c0de4d785d"
+    },
+    {
+      "name": "Valid and Meta configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1eba7f55-95b5-4e47-8c1c-481c46fb9414",
+              "leftValue": "={{ $json.valid && $json.configured }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "position": [
+        600,
+        50
+      ],
+      "id": "004b9b30-4c54-4813-8189-23d0f2f90018"
+    },
+    {
+      "name": "Skipped (invalid input or Meta not configured)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        900,
+        50
+      ],
+      "id": "5605d852-79c3-435f-8ac5-018b8306229a"
+    },
+    {
+      "name": "Hash email (SHA-256)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $json.email }}",
+        "dataPropertyName": "email_hash",
+        "encoding": "hex"
+      },
+      "position": [
+        900,
+        220
+      ],
+      "id": "b3fb7774-405e-4d72-88e6-c9882fac248d"
+    },
+    {
+      "name": "Build Meta request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\n  const user_data = { em: [e.email_hash] };\n  const web = !!(e.ua && e.source_url);\n  if (e.ua) user_data.client_user_agent = e.ua;\n  if (e.fbp) user_data.fbp = e.fbp;\n  if (e.fbc) user_data.fbc = e.fbc;\n  if (e.ip) user_data.client_ip_address = e.ip;\n  const event = {\n    event_name: e.event_name,\n    event_time: Math.floor(Date.now() / 1000),\n    event_id: e.event_id,\n    action_source: web ? 'website' : 'system_generated',\n    user_data,\n  };\n  if (web) event.event_source_url = e.source_url;\n  if (e.value !== null && e.value !== undefined) event.custom_data = { value: e.value, currency: e.currency };\n  const body = { data: [event] };\n  if ($env.META_TEST_EVENT_CODE) body.test_event_code = $env.META_TEST_EVENT_CODE;\n  return [{ json: Object.assign({}, e, { body }) }];"
+      },
+      "position": [
+        1200,
+        50
+      ],
+      "id": "c6961b41-3137-4c3d-802a-da64a4ea717f"
+    },
+    {
+      "name": "Meta: send event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.META_BASE }}/{{ $env.META_API_VERSION }}/{{ $env.META_DATASET_ID }}/events?access_token={{ $env.META_ACCESS_TOKEN }}",
+        "options": {
+          "timeout": 20000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "position": [
+        1500,
+        50
+      ],
+      "id": "dadc50ba-ccf7-412c-8afc-ec06a745f1bc"
+    },
+    {
+      "name": "Fail: Meta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const err = $input.first().json.error || {};\nreturn [{ json: { workflow: \"P5 Send Meta event\", step: \"Meta: send event\", error: String(err.message || err.description || JSON.stringify(err)).slice(0, 500), replay_path: \"meta-event\", payload: $('Normalise Meta event').first().json.input } }];"
+      },
+      "position": [
+        1800,
+        50
+      ],
+      "id": "99ef941a-8d40-4e8f-82aa-5b5e2c1dd773"
+    },
+    {
+      "name": "Log failure: Meta",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "L2Cp6LogFailure",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        2100,
+        50
+      ],
+      "id": "1d2d1f42-3faf-41e6-8bff-2fcdf9be3afb"
+    }
+  ],
+  "connections": {
+    "When called by another workflow": {
+      "main": [
+        [
+          {
+            "node": "Normalise Meta event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook: meta-event (replay)": {
+      "main": [
+        [
+          {
+            "node": "Normalise Meta event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise Meta event": {
+      "main": [
+        [
+          {
+            "node": "Valid and Meta configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid and Meta configured?": {
+      "main": [
+        [
+          {
+            "node": "Hash email (SHA-256)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skipped (invalid input or Meta not configured)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash email (SHA-256)": {
+      "main": [
+        [
+          {
+            "node": "Build Meta request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Meta request": {
+      "main": [
+        [
+          {
+            "node": "Meta: send event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta: send event": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Fail: Meta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fail: Meta": {
+      "main": [
+        [
+          {
+            "node": "Log failure: Meta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "errorWorkflow": "L2Cp0ErrorAlert"
+  },
+  "pinData": {},
+  "tags": []
+}

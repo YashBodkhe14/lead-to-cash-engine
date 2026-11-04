@@ -1,0 +1,519 @@
+{
+  "id": "L2Cp2NoShowRecov",
+  "name": "P2 No-show recovery",
+  "nodes": [
+    {
+      "name": "Webhook: call outcome",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "8491c379-9435-4157-8810-0138a96685be",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "call-outcome",
+        "responseMode": "onReceived",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "position": [
+        0,
+        50
+      ],
+      "id": "6afb1e0b-e4a4-4c87-8891-ab4ca135267d"
+    },
+    {
+      "name": "Normalise outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\n  const j = item.body !== undefined ? item.body : item;\n  const email = String(j.email || '').trim().toLowerCase();\n  const status = String(j.status || '').trim().toLowerCase();\n  return [{\n    json: {\n      valid: /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) && ['no_show', 'showed'].indexOf(status) !== -1,\n      email, name: String(j.name || '').trim(), status, at: new Date().toISOString(),\n    },\n  }];"
+      },
+      "position": [
+        300,
+        50
+      ],
+      "id": "d5942617-98e6-41a8-80a0-73378e8b7c64"
+    },
+    {
+      "name": "Valid outcome?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ad37b859-5dee-4657-8cb2-5a259fbc0358",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "position": [
+        600,
+        50
+      ],
+      "id": "53bf5f1c-d319-4b51-8e45-6c61d6d89bbc"
+    },
+    {
+      "name": "Ignored (invalid outcome)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        900,
+        50
+      ],
+      "id": "ea90a913-5050-438e-87b6-4f1003ece755"
+    },
+    {
+      "name": "No-show?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e8086675-2bae-4ec1-814a-9f7d3ae1e46b",
+              "leftValue": "={{ $json.status === 'no_show' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "position": [
+        900,
+        220
+      ],
+      "id": "c3390a1d-4b84-4f50-8cdc-d59b952e4cc9"
+    },
+    {
+      "name": "Claude: draft recovery email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ANTHROPIC_BASE }}/v1/messages",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $env.ANTHROPIC_API_KEY }}"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.CLAUDE_MODEL || 'claude-haiku-5-5', max_tokens: 300, messages: [ { role: 'user', content: 'Write a short, friendly email (3 sentences, no subject line, no sign-off) to ' + ($json.name || 'a prospect') + ' who missed a sales call today. Offer an easy way to rebook. Plain text only.' } ] }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "position": [
+        1200,
+        50
+      ],
+      "id": "86e627bd-77a9-44c8-8d5d-64b8b8ebfe7d"
+    },
+    {
+      "name": "Pick message (AI or template)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const O = $('Normalise outcome').first().json;\n  const r = $input.first().json;\n  const draft = (r && r.content && r.content[0] && r.content[0].text) || '';\n  const first = O.name ? O.name.split(' ')[0] : 'there';\n  const text = draft.trim().length > 20 ? draft.trim()\n    : 'Hi ' + first + ', we missed you on our call today. No problem at all. Reply to this email and we will find a new time.';\n  const html = text.split(/\\n+/).map(function (p) { return '<p>' + p.replace(/</g, '&lt;') + '</p>'; }).join('');\n  return [{ json: Object.assign({}, O, { message_html: html, used_ai: draft.trim().length > 20 }) }];"
+      },
+      "position": [
+        1500,
+        50
+      ],
+      "id": "3b4131ae-49be-4b92-8451-17f2431e7cac"
+    },
+    {
+      "name": "Resend: send email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.EMAIL_BASE }}/emails",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.RESEND_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ from: $env.EMAIL_FROM, to: [ $json.email ], subject: 'We missed you. Want to reschedule?', html: $json.message_html }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "position": [
+        1800,
+        50
+      ],
+      "id": "c045908e-6019-40a2-8e64-1b6051da5a3a"
+    },
+    {
+      "name": "Airtable: mark no-show",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.AIRTABLE_BASE_URL }}/v0/{{ $env.AIRTABLE_BASE_ID }}/Leads",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AIRTABLE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ performUpsert: { fieldsToMergeOn: [ 'email' ] }, typecast: true, records: [ { fields: { email: $('Normalise outcome').first().json.email, status: 'no_show_recovery' } } ] }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "position": [
+        2700,
+        50
+      ],
+      "id": "4538f739-7a08-4d60-8a8b-180cd068d9db"
+    },
+    {
+      "name": "Airtable: mark call completed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.AIRTABLE_BASE_URL }}/v0/{{ $env.AIRTABLE_BASE_ID }}/Leads",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AIRTABLE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ performUpsert: { fieldsToMergeOn: [ 'email' ] }, typecast: true, records: [ { fields: { email: $('Normalise outcome').first().json.email, status: 'call_completed' } } ] }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "position": [
+        1200,
+        220
+      ],
+      "id": "e44daf3d-2833-49fe-8cc8-fa3e058f285e"
+    },
+    {
+      "name": "Airtable: log call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.AIRTABLE_BASE_URL }}/v0/{{ $env.AIRTABLE_BASE_ID }}/Calls",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AIRTABLE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ performUpsert: { fieldsToMergeOn: [ 'email' ] }, typecast: true, records: [ { fields: { email: $('Normalise outcome').first().json.email, name: $('Normalise outcome').first().json.name, outcome: $('Normalise outcome').first().json.status, recovery_sent: $('Normalise outcome').first().json.status === 'no_show' ? 'yes' : 'no', at: $('Normalise outcome').first().json.at } } ] }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "position": [
+        3000,
+        50
+      ],
+      "id": "47824ba7-06dd-49f8-8f43-6ae9e46fa323"
+    },
+    {
+      "name": "Slack: call note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "options": {
+          "timeout": 20000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $('Normalise outcome').first().json.status === 'no_show' ? 'No-show: recovery email sent to ' + $('Normalise outcome').first().json.email : 'Call completed with ' + $('Normalise outcome').first().json.email }) }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "position": [
+        3300,
+        50
+      ],
+      "id": "95626d83-7f4d-44e0-8003-38a6c96bd29b"
+    },
+    {
+      "name": "Fail: email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const err = $input.first().json.error || {};\nreturn [{ json: { workflow: \"P2 No-show recovery\", step: \"Resend: send email\", error: String(err.message || err.description || JSON.stringify(err)).slice(0, 500), replay_path: \"manual\", payload: $('Normalise outcome').first().json } }];"
+      },
+      "position": [
+        2100,
+        50
+      ],
+      "id": "424f60c5-9159-44fa-85c2-a908f03da79d"
+    },
+    {
+      "name": "Log failure: email",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "L2Cp6LogFailure",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        2400,
+        50
+      ],
+      "id": "a7b4e166-9f28-48f9-8223-68325633ed4d"
+    }
+  ],
+  "connections": {
+    "Webhook: call outcome": {
+      "main": [
+        [
+          {
+            "node": "Normalise outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise outcome": {
+      "main": [
+        [
+          {
+            "node": "Valid outcome?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid outcome?": {
+      "main": [
+        [
+          {
+            "node": "No-show?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignored (invalid outcome)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No-show?": {
+      "main": [
+        [
+          {
+            "node": "Claude: draft recovery email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Airtable: mark call completed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude: draft recovery email": {
+      "main": [
+        [
+          {
+            "node": "Pick message (AI or template)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick message (AI or template)": {
+      "main": [
+        [
+          {
+            "node": "Resend: send email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resend: send email": {
+      "main": [
+        [
+          {
+            "node": "Airtable: mark no-show",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fail: email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fail: email": {
+      "main": [
+        [
+          {
+            "node": "Log failure: email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log failure: email": {
+      "main": [
+        [
+          {
+            "node": "Airtable: mark no-show",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: mark no-show": {
+      "main": [
+        [
+          {
+            "node": "Airtable: log call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: mark call completed": {
+      "main": [
+        [
+          {
+            "node": "Airtable: log call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: log call": {
+      "main": [
+        [
+          {
+            "node": "Slack: call note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "errorWorkflow": "L2Cp0ErrorAlert"
+  },
+  "pinData": {},
+  "tags": []
+}
